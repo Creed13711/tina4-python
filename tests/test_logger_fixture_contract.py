@@ -473,6 +473,82 @@ def test_caller_depth_beyond_the_stack_omits_the_function(tmp_path, monkeypatch)
     assert "function" not in entry  # walked off the top: no name, no crash
 
 
+def test_a_wrapper_method_named_like_a_log_method_is_not_a_logger_frame(tmp_path, monkeypatch):
+    monkeypatch.setenv("TINA4_LOG_FUNC", "true")
+    Log.configure(format="json", output="file", log_dir=str(tmp_path))
+
+    class AppLog:
+        @staticmethod
+        def info(message):                     # named exactly like a logger method
+            Log.info(message, levels_back=1)   # stamp my caller, not me
+
+    def take_a_chance():
+        AppLog.info("through a same-named wrapper")
+
+    take_a_chance()
+    entry = json.loads(_lines(tmp_path / "tina4.log")[0])
+    assert entry["function"] == "take_a_chance"   # the wrapper's caller
+    assert entry["function"] != "info"            # not the wrapper method itself
+
+
+def test_an_application_function_named_like_a_log_method_is_still_stamped(tmp_path, monkeypatch):
+    monkeypatch.setenv("TINA4_LOG_FUNC", "true")
+    Log.configure(format="json", output="file", log_dir=str(tmp_path))
+
+    def error():                               # a coincidental clash with a level name
+        Log.info("named like a level")
+
+    error()
+    entry = json.loads(_lines(tmp_path / "tina4.log")[0])
+    assert entry["function"] == "error"        # stamped, not skipped as a logger frame
+
+
+def test_caller_depth_counts_several_real_wrapper_frames(tmp_path, monkeypatch):
+    monkeypatch.setenv("TINA4_LOG_FUNC", "true")
+    Log.configure(format="json", output="file", log_dir=str(tmp_path))
+
+    def w1(message):
+        Log.info(message, levels_back=3)
+
+    def w2(message):
+        w1(message)
+
+    def w3(message):
+        w2(message)
+
+    def gimme():
+        w3("deep")
+
+    gimme()
+    entry = json.loads(_lines(tmp_path / "tina4.log")[0])
+    assert entry["function"] == "gimme"        # three application frames skipped
+
+
+def test_a_negative_caller_depth_names_the_direct_caller(tmp_path, monkeypatch):
+    monkeypatch.setenv("TINA4_LOG_FUNC", "true")
+    Log.configure(format="json", output="file", log_dir=str(tmp_path))
+
+    def super_trouper():
+        Log.info("negative depth", levels_back=-3)  # non-positive -> treated as 0
+
+    super_trouper()
+    entry = json.loads(_lines(tmp_path / "tina4.log")[0])
+    assert entry["function"] == "super_trouper"  # direct caller, never dropped
+
+
+def test_a_context_field_named_levels_back_stays_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("TINA4_LOG_FUNC", "true")
+    Log.configure(format="json", output="file", log_dir=str(tmp_path))
+
+    def dancing_queen():
+        Log.info("payload", {"levels_back": 7})  # a CONTEXT field, not the override
+
+    dancing_queen()
+    entry = json.loads(_lines(tmp_path / "tina4.log")[0])
+    assert entry["function"] == "dancing_queen"      # the field did not shift the frame
+    assert entry["context"]["levels_back"] == 7      # preserved as data
+
+
 def test_native_scalar_messages_use_json_spelling(tmp_path):
     Log.configure(format="json", output="file", log_dir=str(tmp_path))
     for message in (None, True, False, 42, 1.5):

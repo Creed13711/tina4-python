@@ -363,3 +363,81 @@ class TestFunctionNameInLog:
         line = json.loads((tmp_path / "tina4.log").read_text().splitlines()[0])
         assert line["message"] == "off the top"
         assert "function" not in line  # walked off the top: no name, no crash
+
+    def test_levels_back_skips_a_wrapper_named_like_a_log_method(self, tmp_path):
+        """A wrapper method itself named `info`/`error` must NOT be taken for a
+        logger frame: levels_back=1 skips exactly the wrapper and names its
+        caller, never one frame too many. Own frames are found by module, not by
+        function name."""
+        Log.configure(output="file", log_dir=str(tmp_path), format="json", caller=True)
+
+        class AppLog:
+            @staticmethod
+            def info(message):                     # named exactly like a logger method
+                Log.info(message, levels_back=1)   # stamp my caller, not me
+
+        def take_a_chance():
+            AppLog.info("through a same-named wrapper")
+
+        take_a_chance()
+        line = json.loads((tmp_path / "tina4.log").read_text().splitlines()[0])
+        assert line["function"] == "take_a_chance"   # the wrapper's caller
+        assert line["function"] != "info"            # not the wrapper method itself
+
+    def test_an_app_function_named_like_a_log_method_is_still_stamped(self, tmp_path):
+        """An ordinary application function that happens to be named `error`
+        must be named in the log, not skipped as though it were a logger
+        frame."""
+        Log.configure(output="file", log_dir=str(tmp_path), format="json", caller=True)
+
+        def error():                               # a coincidental name clash
+            Log.info("named like a level")
+
+        error()
+        line = json.loads((tmp_path / "tina4.log").read_text().splitlines()[0])
+        assert line["function"] == "error"
+
+    def test_levels_back_negative_names_the_direct_caller(self, tmp_path):
+        """A negative levels_back is treated as 0: the direct caller is named,
+        never dropped."""
+        Log.configure(output="file", log_dir=str(tmp_path), format="json", caller=True)
+
+        def super_trouper():
+            Log.info("negative depth", levels_back=-3)
+
+        super_trouper()
+        line = json.loads((tmp_path / "tina4.log").read_text().splitlines()[0])
+        assert line["function"] == "super_trouper"
+
+    def test_levels_back_non_integer_is_ignored_not_dropped(self, tmp_path):
+        """A non-integer levels_back ("1", 1.5) is ignored - treated as 0 - so
+        the caller name is still stamped rather than silently dropped."""
+        Log.configure(output="file", log_dir=str(tmp_path), format="json", caller=True)
+
+        def waterloo_again():
+            Log.info("string depth", levels_back="1")  # type: ignore[arg-type]
+
+        waterloo_again()
+        line = json.loads((tmp_path / "tina4.log").read_text().splitlines()[0])
+        assert line["function"] == "waterloo_again"  # name preserved, not dropped
+
+    def test_levels_back_counts_several_real_wrapper_frames(self, tmp_path):
+        """levels_back counts real application frames: three nested wrappers,
+        levels_back=3, names the outermost caller."""
+        Log.configure(output="file", log_dir=str(tmp_path), format="json", caller=True)
+
+        def w1(m):
+            Log.info(m, levels_back=3)
+
+        def w2(m):
+            w1(m)
+
+        def w3(m):
+            w2(m)
+
+        def gimme():
+            w3("deep")
+
+        gimme()
+        line = json.loads((tmp_path / "tina4.log").read_text().splitlines()[0])
+        assert line["function"] == "gimme"

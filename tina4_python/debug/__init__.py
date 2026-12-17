@@ -799,38 +799,42 @@ class Log:
 
     # ── caller capture (Decision 16) ────────────────────────────────────
 
-    _OWN_FRAMES = frozenset({
-        "_caller_name", "_emit", "debug", "info", "warning", "error", "critical",
-    })
-
     @classmethod
     def _caller_name(cls, levels_back: int = 0) -> str | None:
         """Return the calling application function's name, or None.
 
-        The logger's own frames (``_OWN_FRAMES``) are always skipped.
-        ``levels_back`` then skips that many ADDITIONAL application frames above
-        the direct caller, so a logging wrapper can pass ``levels_back=1`` and
-        have the log name its own caller instead of the wrapper. Walking past
-        the top of the stack yields None rather than raising. Default 0 keeps
-        the original behaviour unchanged.
+        The logger's own frames - every frame defined in this module - are
+        always skipped, identified by module rather than by function name, so
+        an application wrapper method itself named ``info``/``error`` is never
+        mistaken for a logger frame. ``levels_back`` then skips that many
+        ADDITIONAL application frames above the direct caller, so a logging
+        wrapper can pass ``levels_back=1`` and have the log name its own caller
+        instead of the wrapper. ``levels_back`` must be a non-negative integer;
+        any other value (a string, a float, a negative) is treated as 0 and the
+        caller name is still resolved, never silently dropped. Walking past the
+        top of the stack yields None rather than raising. Default 0 keeps the
+        original behaviour unchanged.
         """
         try:
             import inspect
-            skip = levels_back if levels_back > 0 else 0
+            valid = isinstance(levels_back, int) and not isinstance(levels_back, bool)
+            skip = levels_back if valid and levels_back > 0 else 0
+            own_module = __name__
             frame = inspect.currentframe()
-            for _ in range(16 + skip):
+            for _ in range(64 + skip):
                 if frame is None:
                     return None
+                if frame.f_globals.get("__name__") == own_module:
+                    frame = frame.f_back
+                    continue
+                if skip > 0:
+                    skip -= 1
+                    frame = frame.f_back
+                    continue
                 name = frame.f_code.co_name
-                if name not in cls._OWN_FRAMES:
-                    if skip > 0:
-                        skip -= 1
-                        frame = frame.f_back
-                        continue
-                    if name in ("<module>", "<lambda>", "<genexpr>", "<listcomp>", "<setcomp>", "<dictcomp>"):
-                        return None
-                    return name
-                frame = frame.f_back
+                if name in ("<module>", "<lambda>", "<genexpr>", "<listcomp>", "<setcomp>", "<dictcomp>"):
+                    return None
+                return name
             return None
         except Exception:
             return None
